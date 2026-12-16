@@ -34,6 +34,7 @@
     "client/session.test.ts",
     "client/i18n.test.ts",
     "client/cost-rows.test.ts",
+    "client/prefs-save.test.ts",
     "client/store.test.ts"
   ]
 }

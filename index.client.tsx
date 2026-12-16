@@ -767,9 +767,8 @@ export default function contribute(client: PluginClientContext) {
       store,
       () => prefs,
       () => effectiveCpt(store.model),
-      () => {
-        void refreshPrefs();
-      },
+      // Resolves once the shared copy holds what the popover just saved.
+      () => refreshPrefs(),
       team,
       {
         getTotals: () => ledger.get(agent.id),

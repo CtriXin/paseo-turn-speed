@@ -1,4 +1,5 @@
 import { Pressable, Text, View } from "react-native";
+import type { PopoverStyles } from "./details-styles";
 import type { PillBasis } from "./pill";
 
 /** The two controls of the popover's folded view: the list of rates the pill
@@ -13,6 +14,30 @@ type Theme = {
     readonly accent: string;
   };
 };
+
+/** A label with its value against the right edge, where every number sits. */
+export function Row({
+  styles,
+  label,
+  value,
+  strong = false,
+}: {
+  styles: PopoverStyles;
+  label: string;
+  value: string;
+  strong?: boolean;
+}) {
+  return (
+    <View style={styles.row}>
+      <Text style={styles.label}>{label}</Text>
+      <Text style={strong ? { ...styles.value, ...styles.strong } : styles.value}>{value}</Text>
+    </View>
+  );
+}
+
+export function Hint({ styles, children, quiet = false }: { styles: PopoverStyles; children: string; quiet?: boolean }) {
+  return <Text style={quiet ? styles.note : styles.hint}>{children}</Text>;
+}
 
 export interface RateOption {
   basis: PillBasis;

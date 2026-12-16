@@ -1,8 +1,9 @@
 import type { ComponentType } from "react";
-import { useEffect, useMemo, useReducer, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
 import { ScrollView, Text, useWindowDimensions, View } from "react-native";
 import type { PluginButtonContentProps } from "@getpaseo/plugin/client";
-import { useSettings } from "@getpaseo/plugin/client";
+import { useRpc, useSettings } from "@getpaseo/plugin/client";
+import { settingsRpc } from "@getpaseo/plugin";
 import {
   approx,
   fmtDuration,
@@ -15,7 +16,8 @@ import {
 import { buildStyles, type PopoverStyles } from "./details-styles";
 import { costRows } from "./cost-rows";
 import { TokenMix, type MixPart } from "./token-mix";
-import { MoreButton, RatePicker, type RateOption } from "./details-controls";
+import { Hint, MoreButton, RatePicker, Row, type RateOption } from "./details-controls";
+import { savePreferences } from "./prefs-save";
 import { headlineRate, type PillBasis } from "./pill";
 import { prefillReport } from "./meter";
 import type { AgentSpeedStore } from "./store";
@@ -29,29 +31,6 @@ import { billableTokens } from "../shared/pricing";
 import type { PricingStore } from "./pricing-catalog";
 
 type Styles = PopoverStyles;
-
-function Row({
-  styles,
-  label,
-  value,
-  strong = false,
-}: {
-  styles: Styles;
-  label: string;
-  value: string;
-  strong?: boolean;
-}) {
-  return (
-    <View style={styles.row}>
-      <Text style={styles.label}>{label}</Text>
-      <Text style={strong ? { ...styles.value, ...styles.strong } : styles.value}>{value}</Text>
-    </View>
-  );
-}
-
-function Hint({ styles, children, quiet = false }: { styles: Styles; children: string; quiet?: boolean }) {
-  return <Text style={quiet ? styles.note : styles.hint}>{children}</Text>;
-}
 
 /** What the popover reads beyond the meter: the agent's session total, and
  * the price list for the cost estimate. Every member is optional, so a caller
@@ -73,7 +52,7 @@ export function makeSpeedDetails(
   store: AgentSpeedStore,
   getPrefs: () => Preferences,
   charsPerToken: () => number,
-  onPrefsSaved: () => void,
+  onPrefsSaved: () => void | Promise<void>,
   getTeamView: () => TeamView | null = () => null,
   extras: SpeedDetailsExtras = {},
 ): ComponentType<PluginButtonContentProps> {
@@ -87,8 +66,25 @@ export function makeSpeedDetails(
     const totals = useSyncExternalStore(subscribeTotals, getTotals);
     const catalog = useSyncExternalStore(subscribePricing, getPricing);
     const settings = useSettings(preferences);
+    const readPrefs = useRpc(settingsRpc(preferences.id).read);
+    const writePrefs = useRpc(settingsRpc(preferences.id).write);
     const styles = useMemo(() => buildStyles(theme, layout.compact), [theme, layout.compact]);
-    const prefs = getPrefs();
+    // A tap must show at once. The popover and the pill share one copy of
+    // the preferences that is refetched after a save, so a render that waits
+    // for that round trip still shows the old value and the tap looks like
+    // it did nothing: every control here then took two. The picked value is
+    // drawn now, written behind it, and handed over once the copy is current.
+    const [picked, setPicked] = useState<Preferences | null>(null);
+    const prefs = picked ?? getPrefs();
+    const commit = (next: Preferences): void => {
+      setPicked(next);
+      void savePreferences({ read: readPrefs, write: writePrefs }, next)
+        // Whichever way the write went, the copy behind is the truth once
+        // this resolves: the new value, or the old one to fall back to.
+        .then(() => onPrefsSaved())
+        .catch(() => undefined)
+        .finally(() => setPicked(null));
+    };
     const t = stringsFor(prefs.language);
     // Folded shows what a person scans — the rates, the cost, the token
     // mix, and what the turn is doing right now. Everything else waits
@@ -113,14 +109,9 @@ export function makeSpeedDetails(
     // The headline is the pill's own number: the two change together when a
     // basis is picked below.
     const headline = headlineRate(store, prefs, now);
-    const basis = settings.status === "ready" ? settings.values.numerator : null;
-    const setBasis = (value: PillBasis) => {
-      if (settings.status !== "ready" || settings.values.numerator === value) return;
-      void settings
-        .save({ ...settings.values, numerator: value }, settings.revision)
-        .then((ok) => {
-          if (ok) onPrefsSaved();
-        });
+    const setBasis = (value: PillBasis): void => {
+      if (settings.status !== "ready" || prefs.numerator === value) return;
+      commit({ ...prefs, numerator: value });
     };
     // Prompt processing is the beta measurement (`promptSpeed`). Paseo reports
     // no provider-side prefill timing, so every window here is this plugin's
@@ -216,11 +207,7 @@ export function makeSpeedDetails(
     const bodyMaxHeight = Math.max(160, Math.round(viewportHeight * 0.6) - 88 - pinnedToggle);
     const toggleDetail = (): void => {
       if (settings.status !== "ready") return;
-      void settings
-        .save({ ...settings.values, detail: expanded ? "simple" : "full" }, settings.revision)
-        .then((ok) => {
-          if (ok) onPrefsSaved();
-        });
+      commit({ ...prefs, detail: expanded ? "simple" : "full" });
     };
     const headlineLabel =
       headline.basis === "live" ? t.basisLive : headline.basis === "turn" ? t.basisWhole : t.basisDecode;
@@ -272,7 +259,7 @@ export function makeSpeedDetails(
           <MoreButton theme={theme} expanded less={t.less} more={t.more} onPress={toggleDetail} />
         ) : null}
         <ScrollView style={{ maxHeight: bodyMaxHeight }} contentContainerStyle={{ gap: styles.wrap.gap }}>
-        {basis !== null ? (
+        {settings.status === "ready" ? (
           <RatePicker theme={theme} title={t.rates} options={rateOptions} onSelect={setBasis} />
         ) : null}
         {cost.turnCost !== null ? (
