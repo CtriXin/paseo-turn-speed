@@ -12,6 +12,9 @@ import {
   fmtTokens,
   prefillVerdictText,
 } from "./format";
+import { buildStyles, type PopoverStyles } from "./details-styles";
+import { costRows } from "./cost-rows";
+import { TokenMix, type MixPart } from "./token-mix";
 import { prefillReport } from "./meter";
 import type { AgentSpeedStore } from "./store";
 import { EMPTY_TEAM, type TeamView } from "./team";
@@ -23,70 +26,47 @@ import {
   MAX_TRACE,
 } from "./trace";
 import { preferences, type Preferences } from "../shared/preferences";
+import { stringsFor } from "../shared/i18n";
+import type { SessionTotals } from "../shared/totals";
+import { billableTokens } from "../shared/pricing";
+import type { PricingStore } from "./pricing-catalog";
 
-type Styles = ReturnType<typeof buildStyles>;
+type Styles = PopoverStyles;
 
-function buildStyles(theme: PluginButtonContentProps["theme"], compact: boolean) {
-  return {
-    wrap: { gap: compact ? 6 : 8, padding: 2, minWidth: compact ? 220 : 280 },
-    header: {
-      flexDirection: "row" as const,
-      justifyContent: "space-between" as const,
-      alignItems: "center" as const,
-      gap: 12,
-    },
-    title: { color: theme.colors.foreground, fontSize: 13, fontWeight: "600" as const },
-    model: { color: theme.colors.foregroundMuted, fontSize: 11, flexShrink: 1 },
-    row: { flexDirection: "row" as const, justifyContent: "space-between" as const, gap: 12 },
-    label: { color: theme.colors.foregroundMuted, fontSize: 12 },
-    // Rows are short by construction, but a refusal reason plus a duration can
-    // still outgrow a 220-point popover: let the value wrap and keep it against
-    // the right edge where every other number sits.
-    value: {
-      color: theme.colors.foreground,
-      fontSize: 12,
-      fontVariant: ["tabular-nums" as const],
-      flexShrink: 1,
-      textAlign: "right" as const,
-    },
-    hint: { color: theme.colors.statusWarning, fontSize: 11, marginTop: 2 },
-    trace: {
-      color: theme.colors.foregroundMuted,
-      fontSize: 10,
-      lineHeight: 13,
-      fontVariant: ["tabular-nums" as const],
-    },
-    traceHead: { color: theme.colors.foreground, fontSize: 11, fontWeight: "600" as const },
-    basis: { flexDirection: "row" as const, justifyContent: "space-between" as const, alignItems: "center" as const, gap: 8 },
-    chips: { flexDirection: "row" as const, gap: 4 },
-    chip: {
-      borderRadius: 6,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-    },
-    chipOn: {
-      borderRadius: 6,
-      borderWidth: 1,
-      borderColor: theme.colors.accent,
-      backgroundColor: theme.colors.accent,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-    },
-    chipText: { color: theme.colors.foregroundMuted, fontSize: 11 },
-    chipTextOn: { color: theme.colors.accentForeground, fontSize: 11, fontWeight: "600" as const },
-  };
-}
-
-function Row({ styles, label, value }: { styles: Styles; label: string; value: string }) {
+function Row({
+  styles,
+  label,
+  value,
+  strong = false,
+}: {
+  styles: Styles;
+  label: string;
+  value: string;
+  strong?: boolean;
+}) {
   return (
     <View style={styles.row}>
       <Text style={styles.label}>{label}</Text>
-      <Text style={styles.value}>{value}</Text>
+      <Text style={strong ? { ...styles.value, ...styles.strong } : styles.value}>{value}</Text>
     </View>
   );
 }
+
+function Hint({ styles, children, quiet = false }: { styles: Styles; children: string; quiet?: boolean }) {
+  return <Text style={quiet ? styles.note : styles.hint}>{children}</Text>;
+}
+
+/** What the popover reads beyond the meter: the agent's session total, and
+ * the price list for the cost estimate. Every member is optional, so a caller
+ * that passes none gets the popover without those rows. */
+export interface SpeedDetailsExtras {
+  getTotals?(): SessionTotals | null;
+  subscribeTotals?(listener: () => void): () => void;
+  pricing?: PricingStore;
+}
+
+const NO_SUBSCRIBE = (): (() => void) => () => undefined;
+const NO_TOTALS = (): null => null;
 
 /**
  * Builds the popover body for one agent's pill. The returned component is a
@@ -98,12 +78,24 @@ export function makeSpeedDetails(
   charsPerToken: () => number,
   onPrefsSaved: () => void,
   getTeamView: () => TeamView | null = () => null,
+  extras: SpeedDetailsExtras = {},
 ): ComponentType<PluginButtonContentProps> {
+  const subscribeTotals = extras.subscribeTotals ?? NO_SUBSCRIBE;
+  const getTotals = extras.getTotals ?? NO_TOTALS;
+  const pricing = extras.pricing ?? null;
+  const subscribePricing = pricing ? pricing.subscribe : NO_SUBSCRIBE;
+  const getPricing = pricing ? () => pricing.get() : (): null => null;
   return function SpeedDetails({ theme, layout }: PluginButtonContentProps) {
     useSyncExternalStore(store.subscribe, store.getSnapshot);
+    const totals = useSyncExternalStore(subscribeTotals, getTotals);
+    const catalog = useSyncExternalStore(subscribePricing, getPricing);
     const settings = useSettings(preferences);
     const styles = useMemo(() => buildStyles(theme, layout.compact), [theme, layout.compact]);
     const prefs = getPrefs();
+    const t = stringsFor(prefs.language);
+    // `simple` keeps what a person scans; the counters behind the numbers
+    // (whole-turn rate, thinking, steps, calibration) come back in `full`.
+    const full = prefs.detail === "full";
     const now = Date.now();
     const state = store.state;
     const summary = store.summary(now);
@@ -192,13 +184,30 @@ export function makeSpeedDetails(
       );
     };
 
+    // What the turn roughly cost, and what the agent has used so far.
+    const cost = costRows(summary, store.model, totals, catalog, t);
+    // The mix counts the same three shares as the cost, so the bar and the
+    // figure above it never disagree; a share with nothing in it gets no line.
+    const turnTokens = billableTokens(summary);
+    const mixParts: MixPart[] = (["input", "cached", "output"] as const)
+      .filter((key) => turnTokens[key] > 0)
+      .map((key) => ({
+        key,
+        tokens: turnTokens[key],
+        color:
+          key === "input" ? theme.colors.accent : key === "cached" ? theme.colors.statusSuccess : theme.colors.statusWarning,
+        label: key === "input" ? t.newInput : key === "cached" ? t.cacheRead : t.output,
+      }));
+    const hasMix = mixParts.length > 0;
+    const idle = state.phase === "idle";
+
     const model = store.model ?? store.provider ?? "";
     return (
       <View style={styles.wrap}>
         <View style={styles.header}>
           <Text style={styles.title}>
             {running ? (state.pausedAt !== null ? "\u23f8 " : "\u26a1 ") : ""}
-            {fmtTokPerSec(summary.tokPerSecDecode, summary.approx)} decode
+            {fmtTokPerSec(summary.tokPerSecDecode, summary.approx)} {t.decode}
           </Text>
           {model ? (
             <Text style={styles.model} numberOfLines={1} ellipsizeMode="middle">
@@ -208,18 +217,19 @@ export function makeSpeedDetails(
         </View>
         {basis !== null ? (
           <View style={styles.basis}>
-            <Text style={styles.label}>pill shows</Text>
+            <Text style={styles.label}>{t.pillShows}</Text>
             <View style={styles.chips}>
               {(["live", "decode", "whole"] as const).map((label) => {
                 const value = label === "whole" ? "turn" : label;
                 const on = basis === value;
+                const text = label === "live" ? t.basisLive : label === "decode" ? t.basisDecode : t.basisWhole;
                 return (
                   <Pressable
                     key={label}
                     onPress={() => setBasis(value)}
                     style={on ? styles.chipOn : styles.chip}
                   >
-                    <Text style={on ? styles.chipTextOn : styles.chipText}>{label}</Text>
+                    <Text style={on ? styles.chipTextOn : styles.chipText}>{text}</Text>
                   </Pressable>
                 );
               })}
@@ -227,114 +237,106 @@ export function makeSpeedDetails(
           </View>
         ) : null}
         {running && live !== null ? (
-          <Row styles={styles} label={`live (${prefs.liveWindowSec}s)`} value={fmtTokPerSec(live, summary.approx)} />
+          <Row styles={styles} label={t.liveRow(prefs.liveWindowSec)} value={fmtTokPerSec(live, summary.approx)} />
         ) : null}
-        {summary.tokPerSecTurn !== null ? (
+        {cost.turnCost !== null ? (
+          <Row styles={styles} label={t.thisTurn} value={cost.turnCost} strong />
+        ) : null}
+        {cost.session !== null ? <Row styles={styles} label={t.session} value={cost.session} /> : null}
+        {hasMix ? (
+          <View style={styles.group}>
+            <View style={styles.mixHead}>
+              <Text style={styles.mixTitle}>{t.tokenMix}</Text>
+              {summary.cacheHitRate !== null ? (
+                <Text style={styles.mixSide}>{`${t.cacheHit} ${fmtPercent(summary.cacheHitRate)}`}</Text>
+              ) : null}
+            </View>
+            <TokenMix theme={theme} parts={mixParts} />
+          </View>
+        ) : idle && cost.session === null ? (
+          <Hint styles={styles}>{t.noTurnYet}</Hint>
+        ) : null}
+        {full && summary.tokPerSecTurn !== null ? (
           <Row
             styles={styles}
-            label="whole turn"
+            label={t.wholeTurn}
             value={fmtTokPerSec(summary.tokPerSecTurn, summary.approx)}
           />
         ) : null}
         {summary.prefillMs !== null ? (
           <Row
             styles={styles}
-            label={prefs.promptSpeed ? "prefill / TTFT \u03b2" : "prefill / TTFT"}
+            label={prefs.promptSpeed ? t.prefillBeta : t.prefill}
             value={prefillValue ?? "\u2014"}
           />
         ) : null}
         {cacheLoad !== null ? (
           <Row
             styles={styles}
-            label={"cache load \u03b2"}
+            label={t.cacheLoadBeta}
             value={`${fmtPromptTokPerSec(cacheLoad.cacheLoadTokPerSec, prefs.tokenFormat)} \u00b7 ${fmtTokens(
               cacheLoad.cachedTokens,
               prefs.tokenFormat,
-            )} tok`}
+            )} ${t.tok}`}
           />
         ) : null}
         {pooled !== null ? (
           <Row
             styles={styles}
-            label={"prompt tok/s \u03b2"}
-            value={`${fmtPromptTokPerSec(pooled.pooledTokPerSec, prefs.tokenFormat)} over ${
-              pooled.samples
-            } window${pooled.samples === 1 ? "" : "s"}`}
+            label={t.promptRateBeta}
+            value={t.overWindows(fmtPromptTokPerSec(pooled.pooledTokPerSec, prefs.tokenFormat), pooled.samples)}
           />
         ) : null}
-        {showPrefillHint ? (
-          <Text style={styles.label}>
-            prompt and cache rates share their window with queueing: on a hosted provider both
-            are floors
-          </Text>
-        ) : null}
+        {showPrefillHint ? <Hint styles={styles}>{t.prefillHint}</Hint> : null}
         {prefill?.shapeAssumed ? (
           // The one assumption the numerator rests on. A turn proves disjoint
           // counters and can never prove folded ones, so where the cache carried
           // the prompt this row divides the smaller of two possible numerators.
-          <Text style={styles.label}>
-            prompt rate assumes the prompt counter already holds the cache reads: separate
-            counters would make it a floor
-          </Text>
+          <Hint styles={styles}>{t.shapeHint}</Hint>
         ) : null}
-        <Row
-          styles={styles}
-          label="tokens"
-          value={`in ${fmtTokens(summary.inputTokens, prefs.tokenFormat)} · out ${approx(
-            fmtTokens(summary.estTokens, prefs.tokenFormat),
-            summary.approx,
-          )}`}
-        />
-        {summary.thinkingTokens >= 10 ? (
+        {full && summary.thinkingTokens >= 10 ? (
           <Row
             styles={styles}
-            label={"thinking \u2248"}
-            value={`${approx(fmtTokens(summary.thinkingTokens, prefs.tokenFormat), true)} tok (not in reported out)`}
+            label={t.thinking}
+            value={`${approx(fmtTokens(summary.thinkingTokens, prefs.tokenFormat), true)} ${t.tok} ${t.thinkingNote}`}
           />
         ) : null}
-        {summary.cacheHitRate !== null ? (
+        {full && summary.cacheHitRate !== null ? (
           <Row
             styles={styles}
-            label="cache hit"
-            value={`${fmtPercent(summary.cacheHitRate)} · cached ${fmtTokens(
-              summary.cachedTokens,
-              prefs.tokenFormat,
-            )} / ${fmtTokens(summary.promptTokens, prefs.tokenFormat)}`}
+            label={t.cacheHit}
+            value={`${fmtPercent(summary.cacheHitRate)} \u00b7 ${t.cachedOf(
+              fmtTokens(summary.cachedTokens, prefs.tokenFormat),
+              fmtTokens(summary.promptTokens, prefs.tokenFormat),
+            )}`}
           />
         ) : null}
-        {state.ctxUsed !== null && state.ctxMax !== null ? (
+        {full ? (
           <Row
             styles={styles}
-            label="context"
-            value={`${fmtTokens(state.ctxUsed, prefs.tokenFormat)} / ${fmtTokens(state.ctxMax, prefs.tokenFormat)}`}
+            label={t.steps}
+            value={`${summary.steps}${summary.waitMs > 0 ? ` \u00b7 ${t.gaps} ${fmtDuration(summary.waitMs)}` : ""}`}
           />
         ) : null}
-        <Row
-          styles={styles}
-          label="steps"
-          value={`${summary.steps}${summary.waitMs > 0 ? ` \u00b7 gaps ${fmtDuration(summary.waitMs)}` : ""}`}
-        />
         {summary.toolMs > 0 || summary.tooling ? (
           <Row
             styles={styles}
-            label={summary.tooling ? "in a tool" : "tool time"}
+            label={summary.tooling ? t.inATool : t.toolTime}
             value={fmtDuration(summary.toolMs)}
           />
         ) : null}
-        {summary.userWaitMs > 0 || summary.waiting ? (
-          <Row
-            styles={styles}
-            label={summary.waiting ? "waiting for you" : "user wait"}
-            value={fmtDuration(summary.userWaitMs)}
-          />
+        {summary.waiting ? (
+          <Row styles={styles} label={t.waitingForYou} value={fmtDuration(summary.userWaitMs)} />
+        ) : full && summary.userWaitMs > 0 ? (
+          <Row styles={styles} label={t.userWait} value={fmtDuration(summary.userWaitMs)} />
         ) : null}
         {team.members.length > 0 || summary.delegated || summary.delegatedMs > 0 ? (
           <Row
             styles={styles}
-            label={summary.delegated ? "subagents" : "delegated"}
+            label={summary.delegated ? t.subagents : t.delegated}
             value={
               team.running > 0
-                ? `${team.running} running \u00b7 ${fmtDuration(summary.delegatedMs)}`
+                ? `${t.running(team.running)} \u00b7 ${fmtDuration(summary.delegatedMs)}`
                 : fmtDuration(summary.delegatedMs)
             }
           />
@@ -347,75 +349,73 @@ export function makeSpeedDetails(
             value={`${member.running ? fmtTokPerSec(member.liveTokPerSec, member.approx) : "\u2713"} \u00b7 ${approx(
               fmtTokens(member.estTokens, prefs.tokenFormat),
               member.approx,
-            )} tok`}
+            )} ${t.tok}`}
           />
         ))}
         {team.running > 0 && (team.liveTokPerSec !== null || team.estTokens > 0) ? (
           <Row
             styles={styles}
-            label="team"
+            label={t.team}
             value={`${fmtTokPerSec(team.liveTokPerSec, team.approx)} \u00b7 ${approx(
               fmtTokens(team.estTokens, prefs.tokenFormat),
               team.approx,
-            )} tok`}
+            )} ${t.tok}`}
           />
         ) : null}
         {summary.totalMs !== null ? (
-          <Row styles={styles} label="turn time" value={fmtDuration(summary.totalMs)} />
+          <Row styles={styles} label={t.turnTime} value={fmtDuration(summary.totalMs)} />
         ) : null}
-        {summary.partial && summary.observedMs !== null && summary.totalMs !== null ? (
+        {state.ctxUsed !== null && state.ctxMax !== null ? (
           <Row
             styles={styles}
-            label="observed"
-            value={`${fmtDuration(summary.observedMs)} of ${fmtDuration(summary.totalMs)}`}
+            label={t.context}
+            value={`${fmtTokens(state.ctxUsed, prefs.tokenFormat)} / ${fmtTokens(state.ctxMax, prefs.tokenFormat)}`}
           />
         ) : null}
-        <Row styles={styles} label="calibration" value={`${cpt.toFixed(1)} chars/tok`} />
-        {summary.partial ? (
-          <Text style={styles.hint}>
-            Discovered while it was running: steps, tokens and cache cover the observed stretch
-            only, so no whole-turn rate is claimed.
-          </Text>
+        {full && summary.partial && summary.observedMs !== null && summary.totalMs !== null ? (
+          <Row
+            styles={styles}
+            label={t.observed}
+            value={t.observedOf(fmtDuration(summary.observedMs), fmtDuration(summary.totalMs))}
+          />
         ) : null}
+        {full ? <Row styles={styles} label={t.calibration} value={t.charsPerToken(cpt.toFixed(1))} /> : null}
+        {summary.partial ? <Hint styles={styles}>{t.partialHint}</Hint> : null}
         {noUsage ? (
-          <Text style={styles.hint}>
-            {store.everSawUsage
-              ? "\u2248 estimated from characters: the current model call reports its usage when it finishes."
-              : "\u2248 estimated from characters: no usage events from the provider. For exact tokens enable options.includeUsage: true for this model."}
-          </Text>
+          <Hint styles={styles} quiet>{store.everSawUsage ? t.noUsageCall : t.noUsageEver}</Hint>
         ) : null}
         {audit ? (
           <View style={{ gap: 3 }}>
             <Row
               styles={styles}
-              label="usage payloads"
-              value={`${audit.events} · ${audit.stepEvents} windows${
-                audit.seededEvents ? ` · ${audit.seededEvents} baseline` : ""
-              }${audit.restartedEvents ? ` · ${audit.restartedEvents} reset` : ""}`}
+              label={t.usagePayloads}
+              value={`${audit.events} \u00b7 ${audit.stepEvents} windows${
+                audit.seededEvents ? ` \u00b7 ${audit.seededEvents} baseline` : ""
+              }${audit.restartedEvents ? ` \u00b7 ${audit.restartedEvents} reset` : ""}`}
             />
             <Row
               styles={styles}
-              label="calls behind steps"
+              label={t.callsBehindSteps}
               value={`${audit.calls}${audit.callsOpen ? ` (+${audit.callsOpen} open)` : ""}${
-                audit.aggregatedSteps ? ` · ${audit.aggregatedSteps} grouped` : ""
+                audit.aggregatedSteps ? ` \u00b7 ${audit.aggregatedSteps} grouped` : ""
               }`}
             />
             {audit.maxStepPrompt > 0 ? (
               <Row
                 styles={styles}
-                label="largest step prompt"
+                label={t.largestStepPrompt}
                 value={`${fmtTokens(audit.maxStepPrompt, prefs.tokenFormat)}${
-                  audit.impossiblePrompt > 0 ? " · over context" : ""
-                }${audit.clampedPromptEvents > 0 ? " · claim clamped" : ""}`}
+                  audit.impossiblePrompt > 0 ? ` \u00b7 ${t.overContext}` : ""
+                }${audit.clampedPromptEvents > 0 ? ` \u00b7 ${t.claimClamped}` : ""}`}
               />
             ) : null}
             {summary.unattributedTokens + summary.implausibleTokens > 0 ? (
               <Row
                 styles={styles}
-                label="tokens without a window"
-                value={`${fmtTokens(summary.unattributedTokens, prefs.tokenFormat)} unmeasured${
+                label={t.tokensWithoutWindow}
+                value={`${fmtTokens(summary.unattributedTokens, prefs.tokenFormat)} ${t.unmeasured}${
                   summary.implausibleTokens > 0
-                    ? ` · ${fmtTokens(summary.implausibleTokens, prefs.tokenFormat)} refused`
+                    ? ` \u00b7 ${fmtTokens(summary.implausibleTokens, prefs.tokenFormat)} ${t.refused}`
                     : ""
                 }`}
               />
@@ -426,9 +426,7 @@ export function makeSpeedDetails(
               </Text>
             ) : null}
             <Pressable onPress={shareTrace}>
-              <Text style={styles.traceHead}>
-                {`\u21b3 export trace (${trace.length} payloads) to the console`}
-              </Text>
+              <Text style={styles.traceHead}>{t.exportTrace(trace.length)}</Text>
             </Pressable>
             {audit.notes.map((note) => (
               <Text key={note} style={styles.hint}>

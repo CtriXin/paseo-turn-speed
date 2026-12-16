@@ -21,6 +21,7 @@
     "client/lifecycle.ts",
     "client/trace.ts",
     "client/pill.tsx",
+    "client/session.ts",
     "client/meter.test.ts",
     "client/format.test.ts",
     "client/team.test.ts",
@@ -28,6 +29,11 @@
     "client/lifecycle.test.ts",
     "client/trace.test.ts",
     "client/pill.test.ts",
+    "client/pricing.test.ts",
+    "client/pi-pricing.test.ts",
+    "client/session.test.ts",
+    "client/i18n.test.ts",
+    "client/cost-rows.test.ts",
     "client/store.test.ts"
   ]
 }

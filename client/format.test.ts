@@ -8,6 +8,7 @@ import {
   fmtRate,
   fmtTokPerSec,
   fmtTokens,
+  fmtTokensSI,
   prefillVerdictText,
 } from "./format";
 import type { PrefillWindow } from "./meter";
@@ -129,4 +130,15 @@ test("prompt rates keep the token format the user chose", () => {
     verdict: "ok",
   };
   assert.equal(prefillVerdictText(warm, "plain"), "73\u2009750 tok/s · 1.6s");
+});
+
+test("fmtTokensSI keeps a decimal on millions up to a hundred", () => {
+  assert.equal(fmtTokensSI(823), "823");
+  assert.equal(fmtTokensSI(1_240), "1.2k");
+  assert.equal(fmtTokensSI(12_400), "12k");
+  assert.equal(fmtTokensSI(204_200), "204k");
+  assert.equal(fmtTokensSI(2_300_000), "2.3M");
+  assert.equal(fmtTokensSI(25_310_000), "25.3M");
+  assert.equal(fmtTokensSI(128_000_000), "128M");
+  assert.equal(fmtTokensSI(-1), "\u2014");
 });

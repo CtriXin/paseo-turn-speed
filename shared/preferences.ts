@@ -41,6 +41,12 @@ export const preferences = defineSettings({
      * `maxPlausibleTokPerSec`: a warm cache is legitimately read at tens of
      * thousands of tokens per second. */
     maxPlausiblePrefillTokPerSec: z.number().int().min(1000).max(2000000).default(200000),
+    /** Language of the pill, the popover and the settings screen. */
+    language: z.enum(["zh", "en"]).default("zh"),
+    /** `simple` keeps the rows a person scans and moves the counters behind
+     * them (steps, calibration, whole-turn rate) out of sight; `full` shows
+     * everything. Diagnostics, when switched on, show in both. */
+    detail: z.enum(["simple", "full"]).default("simple"),
   }),
 });
 

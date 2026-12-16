@@ -1,5 +1,11 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
-import { settingsRpc } from "@getpaseo/plugin";
+import { settingsRpc, type SettingsDefinition } from "@getpaseo/plugin";
+import type { z } from "zod";
+import { pricingCatalogRpc, sessionTotals } from "./shared/cost";
+import { billableTokens } from "./shared/pricing";
+import { createPricingCatalog } from "./client/pricing-catalog";
+import { createSessionLedger, foldIncrement } from "./client/session";
+import { emptyTotals } from "./shared/totals";
 import { createAgentSpeedStore, type AgentSpeedStore } from "./client/store";
 import { bindPill, type PillRegistrationHandle } from "./client/pill";
 import { makeSpeedDetails } from "./client/details";
@@ -86,6 +92,33 @@ export default function contribute(client: PluginClientContext) {
   const sessionOwners = new Map<string, string>();
   const teamWatchers = new Map<string, Set<() => void>>();
   let prefs: Preferences = DEFAULT_PREFERENCES;
+  // The cost estimate's price list, and what each agent has used over its
+  // finished turns; both live outside the per-agent stores so a popover can
+  // read them without the meter knowing they exist.
+  const pricingStore = createPricingCatalog({
+    fetch: async () => {
+      try {
+        return await client.rpc(pricingCatalogRpc, {});
+      } catch (error) {
+        logError("reading the price list failed", error);
+        return null;
+      }
+    },
+  });
+  const ledger = createSessionLedger({
+    flush: (increments) =>
+      mutateDoc(sessionTotals, (doc) => ({
+        agents: {
+          ...doc.agents,
+          ...Object.fromEntries(
+            Object.entries(increments).map(([id, increment]) => [
+              id,
+              foldIncrement(doc.agents[id] ?? emptyTotals(), increment),
+            ]),
+          ),
+        },
+      })),
+  });
   let calFlushTimer: ReturnType<typeof setTimeout> | null = null;
   let listSubscription: { release(): Promise<void> } | null = null;
 
@@ -229,28 +262,44 @@ export default function contribute(client: PluginClientContext) {
     }
   };
 
-  /** Read-modify-write a settings document; one retry on revision conflict. */
-  const mutateDoc = async (
-    def: typeof meterState,
-    mutate: (values: MeterStateDoc) => MeterStateDoc,
-  ): Promise<void> => {
+  /** Read-modify-write a settings document; one retry on revision conflict.
+   * Resolve whether the write landed, so a caller with something to keep can
+   * hold it for the next attempt. */
+  const mutateDoc = async <Schema extends SettingsDefinition["schema"]>(
+    def: SettingsDefinition<Schema>,
+    mutate: (values: z.output<Schema>) => z.output<Schema>,
+  ): Promise<boolean> => {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const read = await client.rpc(settingsRpc(def.id).read, {});
-        if (read.status !== "ready") return;
+        if (read.status !== "ready") return false;
         const parsed = def.schema.safeParse(read.values);
-        const current = parsed.success ? parsed.data : DEFAULT_METER_STATE;
+        const current = parsed.success ? parsed.data : def.schema.parse({});
         const next = mutate(current);
         const write = await client.rpc(settingsRpc(def.id).write, {
           revision: read.revision,
           values: JSON.parse(JSON.stringify(next)),
         });
-        if (write.status === "saved") return;
-        if (write.status !== "conflict") return;
+        if (write.status === "saved") return true;
+        if (write.status !== "conflict") return false;
       } catch (error) {
         logError("settings write failed", error);
-        return;
+        return false;
       }
+    }
+    return false;
+  };
+
+  /** Start the session totals from what an earlier run stored. */
+  const refreshSessionTotals = async (): Promise<void> => {
+    try {
+      const read = await client.rpc(settingsRpc(sessionTotals.id).read, {});
+      if (read.status === "ready") {
+        const parsed = sessionTotals.schema.safeParse(read.values);
+        if (parsed.success) ledger.load(parsed.data.agents);
+      }
+    } catch (error) {
+      logError("reading session totals failed", error);
     }
   };
 
@@ -721,6 +770,11 @@ export default function contribute(client: PluginClientContext) {
         void refreshPrefs();
       },
       team,
+      {
+        getTotals: () => ledger.get(agent.id),
+        subscribeTotals: (listener) => ledger.subscribe(listener),
+        pricing: pricingStore,
+      },
     );
     let pillHandle: PillRegistrationHandle | null = null;
     try {
@@ -800,10 +854,21 @@ export default function contribute(client: PluginClientContext) {
     // A child's phase turning running/idle may not coincide with any agent
     // status update, so the parent re-evaluates delegation on every change
     // of this store too. The lookup is dynamic: links learned after attach
-    // (e.g. from a sub_agent tool item) are covered as well.
+    // (e.g. from a sub_agent tool item) are covered as well. The same
+    // subscription sees a turn end and adds it to the agent's session total:
+    // the turn's numbers go with the next one, so this is the moment to count.
+    let sawRunning = store.isRunning();
     let storeTeamWatch: (() => void) | null = store.subscribe(() => {
       const parentLink = childParents.get(agent.id);
       if (parentLink) notifyTeam(parentLink);
+      const running = store.isRunning();
+      const ended = sawRunning && !running;
+      sawRunning = running;
+      if (!ended) return;
+      const endedState = store.state;
+      const turnKey = endedState.turnId ?? (endedState.startedAt !== null ? `at:${endedState.startedAt}` : null);
+      if (turnKey === null) return;
+      ledger.record(agent.id, turnKey, billableTokens(store.summary(Date.now())));
     });
     // Children may already run (attach raced a reload): pick that up now.
     syncDelegated();
@@ -841,7 +906,7 @@ export default function contribute(client: PluginClientContext) {
 
   async function boot(): Promise<void> {
     try {
-      await Promise.all([refreshPrefs(), refreshCalibration()]);
+      await Promise.all([refreshPrefs(), refreshCalibration(), refreshSessionTotals(), pricingStore.refresh()]);
       if (aborted()) return;
       const list = await client.paseo.agents.list({
         subscribe: {},
@@ -884,7 +949,12 @@ export default function contribute(client: PluginClientContext) {
       id: "preferences",
       title: "Turn speed",
       icon: "Gauge",
-      Component: makeSettingsScreen(() => void refreshPrefs()),
+      // A saved setting can be a new price, so the popover's estimate is
+      // refetched with the preferences.
+      Component: makeSettingsScreen(() => {
+        void refreshPrefs();
+        void pricingStore.refresh();
+      }),
     }),
   );
 
@@ -897,6 +967,7 @@ export default function contribute(client: PluginClientContext) {
       calFlushTimer = null;
     }
     for (const agentId of [...attached.keys()]) detach(agentId);
+    void ledger.close();
     snapshots.clear();
     childParents.clear();
     sessionOwners.clear();

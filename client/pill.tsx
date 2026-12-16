@@ -1,4 +1,5 @@
 import { approx, fmtDuration, fmtPercent, fmtRate, fmtTokens } from "./format";
+import { stringsFor, type Language } from "../shared/i18n";
 import type { AgentSpeedStore } from "./store";
 import type { TeamView } from "./team";
 
@@ -13,6 +14,8 @@ export interface PillPreferences {
   tokenFormat: "compact" | "plain";
   showCacheInPill: boolean;
   maxPlausibleTokPerSec: number;
+  /** Absent on a host that predates the setting: the pill then reads English. */
+  language?: Language;
 }
 
 /** Minimal button registration contract, satisfied by `PluginButtonRegistration`. */
@@ -59,6 +62,7 @@ export function computePillView(
   now: number,
   team?: TeamView | null,
 ): PillView {
+  const t = stringsFor(prefs.language);
   const state = store.state;
   const phase = state.phase;
   if (phase === "idle") {
@@ -66,7 +70,7 @@ export function computePillView(
       label: "\u2014 tok/s",
       icon: "Gauge",
       visible: prefs.showIdlePills,
-      title: "Turn speed",
+      title: t.titleIdle,
     };
   }
   const summary = store.summary(now);
@@ -87,30 +91,32 @@ export function computePillView(
   // into the accessible title.
   const labelParts: string[] = [rateText];
   if (prefs.showCacheInPill && summary.cacheHitRate !== null) {
-    labelParts.push(`\u00b7 ${fmtPercent(summary.cacheHitRate)} cached`);
+    labelParts.push(`\u00b7 ${fmtPercent(summary.cacheHitRate)} ${t.cached}`);
   }
-  if (teamRunning) labelParts.push(`\u00b7 ${teamRunning.running} sub`);
-  if (tooling) labelParts.push("\u00b7 tool");
-  if (phase === "failed") labelParts.push("\u00b7 failed");
-  if (phase === "canceled") labelParts.push("\u00b7 canceled");
-  const titleParts = [`Turn speed ${rateText} decode`];
-  if (waiting) titleParts.push("waiting");
-  if (tooling) titleParts.push("tool running");
+  if (teamRunning) labelParts.push(`\u00b7 ${teamRunning.running} ${t.sub}`);
+  if (tooling) labelParts.push(`\u00b7 ${t.tool}`);
+  if (phase === "failed") labelParts.push(`\u00b7 ${t.failed}`);
+  if (phase === "canceled") labelParts.push(`\u00b7 ${t.canceled}`);
+  const titleParts = [t.titleRate(rateText)];
+  if (waiting) titleParts.push(t.waiting);
+  if (tooling) titleParts.push(t.toolRunning);
   if (teamRunning) {
     // Keep the sheet title on one phone line: the short `N sub` form matches
     // the pill label; the full breakdown is in the popover body.
-    const teamLabel = `${teamRunning.running} sub`;
     titleParts.push(
       teamRunning.liveTokPerSec === null
-        ? teamLabel
-        : `${teamLabel} @ ${approx(fmtRate(teamRunning.liveTokPerSec), teamRunning.approx)} tok/s`,
+        ? t.titleTeam(teamRunning.running)
+        : t.titleTeamRate(
+            teamRunning.running,
+            approx(fmtRate(teamRunning.liveTokPerSec), teamRunning.approx),
+          ),
     );
   }
   if (summary.estTokens > 0) {
-    titleParts.push(`${approx(fmtTokens(summary.estTokens, prefs.tokenFormat), isApprox)} tok`);
+    titleParts.push(t.titleTokens(approx(fmtTokens(summary.estTokens, prefs.tokenFormat), isApprox)));
   }
   if (summary.prefillMs !== null) titleParts.push(`TTFT ${fmtDuration(summary.prefillMs)}`);
-  if (summary.cacheHitRate !== null) titleParts.push(`cache ${fmtPercent(summary.cacheHitRate)}`);
+  if (summary.cacheHitRate !== null) titleParts.push(t.titleCache(fmtPercent(summary.cacheHitRate)));
   return {
     label: labelParts.join(" "),
     icon: waiting || tooling ? "Pause" : running ? "Zap" : "Activity",

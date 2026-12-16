@@ -109,3 +109,16 @@ export function prefillVerdictText(
   }
   return `${dur} · ${PREFILL_REFUSAL[window.verdict]}`;
 }
+
+/** 823 / 12.4k / 204k / 2.3M / 25.3M / 128M. For the token mix and the
+ * session total, where a plain `k` runs into the thousands (2500k) exactly
+ * where the figure is worth reading. Millions keep a decimal up to a hundred,
+ * because 25M and 26M are different sessions and 25.3M says so. */
+export function fmtTokensSI(n: number): string {
+  if (!Number.isFinite(n) || n < 0) return "\u2014";
+  if (n < 1000) return String(Math.round(n));
+  if (n < 10_000) return `${(n / 1000).toFixed(1)}k`;
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  if (n < 100_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  return `${Math.round(n / 1_000_000)}M`;
+}
