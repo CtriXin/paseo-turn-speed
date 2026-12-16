@@ -34,10 +34,11 @@ export function makeSettingsScreen(onSaved: () => void): ComponentType<PluginSur
     const [snapshot, setSnapshot] = useState<PricingSnapshot | null>(null);
     const [catalogVersion, setCatalogVersion] = useState(0);
 
-    const label = { color: theme.colors.foreground };
     const muted = { color: theme.colors.foregroundMuted, fontSize: 12 };
     const error = { color: theme.colors.statusDanger, fontSize: 12 };
     const valueStyle = { color: theme.colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums" as const] };
+    const value = { ...valueStyle, color: theme.colors.foreground };
+    const link = { color: theme.colors.accent, fontSize: 12 };
 
     // Which language the screen is in is itself a setting, so it is read as
     // soon as the preferences are, and this screen repaints in the new one.
@@ -354,7 +355,7 @@ export function makeSettingsScreen(onSaved: () => void): ComponentType<PluginSur
                       });
                     }}
                   >
-                    <Text style={muted}>{c.removeOverride}</Text>
+                    <Text style={link}>{c.removeOverride}</Text>
                   </Pressable>
                 </View>
               </SettingsRow>
@@ -381,15 +382,14 @@ export function makeSettingsScreen(onSaved: () => void): ComponentType<PluginSur
           <SettingsSection title={c.sectionCalibration} info={c.calibrationInfo}>
             <SettingsCard>
               {calibration.length === 0 ? (
-                <Text style={muted}>{c.noMeasurements}</Text>
+                <SettingsRow label={c.noMeasurements} />
               ) : (
+                // The host's row, not a bare flex line: it then reads like
+                // every other setting on the screen.
                 calibration.map(([model, cpt]) => (
-                  <View key={model} style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
-                    <Text style={muted} numberOfLines={1}>
-                      {model}
-                    </Text>
-                    <Text style={label}>{c.charsPerTok(cpt.toFixed(2))}</Text>
-                  </View>
+                  <SettingsRow key={model} label={model}>
+                    <Text style={value}>{c.charsPerTok(cpt.toFixed(2))}</Text>
+                  </SettingsRow>
                 ))
               )}
             </SettingsCard>
