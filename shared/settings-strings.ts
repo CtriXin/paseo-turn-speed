@@ -3,6 +3,8 @@ import type { Language } from "./i18n";
 /** Settings screen strings, apart from the popover's so each stays short. */
 
 export interface SettingsStrings {
+  /** The screen's name in the host's list of plugin settings. */
+  screenTitle: string;
   loading: string;
   retry: string;
   reloadSettings: string;
@@ -95,6 +97,7 @@ export interface SettingsStrings {
 }
 
 const EN: SettingsStrings = {
+  screenTitle: "Turn speed",
   loading: "Loading settings\u2026",
   retry: "Retry",
   reloadSettings: "Reload settings",
@@ -106,9 +109,9 @@ const EN: SettingsStrings = {
   langEn: "English",
   detail: "Popover detail",
   detailHint:
-    "Simple keeps the rows a person scans and hides the counters behind them (whole-turn rate, thinking, steps, calibration). Full shows everything.",
-  detailSimple: "Simple",
-  detailFull: "Full",
+    "Folded keeps what a person scans (rates, cost, token mix) and hides the rest behind the popover's own More row; Unfolded shows everything. The More row and this setting are the same switch.",
+  detailSimple: "Folded",
+  detailFull: "Unfolded",
 
   sectionPill: "Pill",
   idlePill: "Show pills for idle agents",
@@ -199,6 +202,7 @@ const EN: SettingsStrings = {
 };
 
 const ZH: SettingsStrings = {
+  screenTitle: "回合速度",
   loading: "正在加载设置…",
   retry: "重试",
   reloadSettings: "重新加载设置",
@@ -208,10 +212,10 @@ const ZH: SettingsStrings = {
   languageHint: "胶囊、弹层和本设置页使用的语言。",
   langZh: "中文",
   langEn: "English",
-  detail: "弹层详细程度",
-  detailHint: "精简：只留常用的行，隐藏计数细节（全程均速、思考、调用步数、校准）。完整：全部显示。",
-  detailSimple: "精简",
-  detailFull: "完整",
+  detail: "弹层默认展开程度",
+  detailHint: "收起：只留速率、花费和 Token 构成，其余收进弹层自己的「更多」行。展开：全部显示。「更多」和这里是同一个开关。",
+  detailSimple: "收起",
+  detailFull: "展开",
 
   sectionPill: "胶囊",
   idlePill: "空闲的 agent 也显示胶囊",

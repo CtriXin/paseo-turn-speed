@@ -46,30 +46,6 @@ export function buildStyles(theme: Theme, compact: boolean) {
     note: { color: theme.colors.foregroundMuted, fontSize: 11 },
     trace: { color: theme.colors.foregroundMuted, fontSize: 10, lineHeight: 13, ...tabular },
     traceHead: { color: theme.colors.foreground, fontSize: 11, fontWeight: "600" as const },
-    basis: {
-      flexDirection: "row" as const,
-      justifyContent: "space-between" as const,
-      alignItems: "center" as const,
-      gap: 8,
-    },
-    chips: { flexDirection: "row" as const, gap: 4 },
-    chip: {
-      borderRadius: 6,
-      borderWidth: 1,
-      borderColor: theme.colors.border,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-    },
-    chipOn: {
-      borderRadius: 6,
-      borderWidth: 1,
-      borderColor: theme.colors.accent,
-      backgroundColor: theme.colors.accent,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-    },
-    chipText: { color: theme.colors.foregroundMuted, fontSize: 11 },
-    chipTextOn: { color: theme.colors.accentForeground, fontSize: 11, fontWeight: "600" as const },
     // Token mix: its heading, with the cache hit rate beside it; the bar and
     // its legend bring their own styles.
     mixHead: {

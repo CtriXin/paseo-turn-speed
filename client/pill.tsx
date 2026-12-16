@@ -40,20 +40,33 @@ export function samePillView(a: PillView, b: PillView): boolean {
   );
 }
 
-/** Number the pill leads with, per the speed-basis preference. Rates above
- * the plausibility limit are bookkeeping artifacts, not speed: show nothing
- * rather than a fabricated burst. */
-function headlineTokPerSec(store: AgentSpeedStore, prefs: PillPreferences, now: number): number | null {
+export type PillBasis = "live" | "decode" | "turn";
+
+/** Number the pill leads with, per the speed-basis preference, and the basis
+ * that actually produced it — `live` only while a turn runs and a live rate
+ * exists, since the preference falls back to the decode windows otherwise.
+ * The popover marks that basis as the one on the pill, so the two never
+ * disagree about what the reader is looking at.
+ *
+ * Rates above the plausibility limit are bookkeeping artifacts, not speed:
+ * show nothing rather than a fabricated burst. */
+export function headlineRate(
+  store: AgentSpeedStore,
+  prefs: PillPreferences,
+  now: number,
+): { rate: number | null; basis: PillBasis } {
   const summary = store.summary(now);
   const plausible = (rate: number | null): number | null =>
     rate !== null && rate > prefs.maxPlausibleTokPerSec ? null : rate;
   if (store.isRunning() && prefs.numerator === "live") {
     const live = store.liveTokPerSec(prefs.liveWindowSec, prefs.maxPlausibleTokPerSec);
-    if (live !== null) return live;
+    if (live !== null) return { rate: live, basis: "live" };
   }
-  if (prefs.numerator === "turn")
-    return plausible(summary.tokPerSecTurn ?? summary.tokPerSecDecode);
-  return plausible(summary.tokPerSecDecode ?? summary.tokPerSecTurn);
+  if (prefs.numerator === "turn") {
+    const rate = plausible(summary.tokPerSecTurn ?? summary.tokPerSecDecode);
+    return { rate, basis: summary.tokPerSecTurn == null || rate === null ? "decode" : "turn" };
+  }
+  return { rate: plausible(summary.tokPerSecDecode ?? summary.tokPerSecTurn), basis: "decode" };
 }
 
 export function computePillView(
@@ -74,7 +87,7 @@ export function computePillView(
     };
   }
   const summary = store.summary(now);
-  const rate = headlineTokPerSec(store, prefs, now);
+  const rate = headlineRate(store, prefs, now).rate;
   const isApprox = summary.approx;
   const rateText = rate === null ? "\u2014" : `${approx(fmtRate(rate), isApprox)} tok/s`;
   const running = phase === "running";

@@ -6,6 +6,7 @@ import { billableTokens } from "./shared/pricing";
 import { createPricingCatalog } from "./client/pricing-catalog";
 import { createSessionLedger, foldIncrement } from "./client/session";
 import { emptyTotals } from "./shared/totals";
+import { settingsStringsFor } from "./shared/settings-strings";
 import { createAgentSpeedStore, type AgentSpeedStore } from "./client/store";
 import { bindPill, type PillRegistrationHandle } from "./client/pill";
 import { makeSpeedDetails } from "./client/details";
@@ -944,21 +945,26 @@ export default function contribute(client: PluginClientContext) {
   }
 
   const cleanups: Array<() => void> = [];
-  cleanups.push(
-    client.addSettingsScreen({
-      id: "preferences",
-      title: "Turn speed",
-      icon: "Gauge",
-      // A saved setting can be a new price, so the popover's estimate is
-      // refetched with the preferences.
-      Component: makeSettingsScreen(() => {
-        void refreshPrefs();
-        void pricingStore.refresh();
+  /** The settings screen is registered once the preferences are in, so its
+   * name in the host's settings list reads in the language they name. */
+  const registerSettingsScreen = (): void => {
+    if (aborted()) return;
+    cleanups.push(
+      client.addSettingsScreen({
+        id: "preferences",
+        title: settingsStringsFor(prefs.language).screenTitle,
+        icon: "Gauge",
+        // A saved setting can be a new price, so the popover's estimate is
+        // refetched with the preferences.
+        Component: makeSettingsScreen(() => {
+          void refreshPrefs();
+          void pricingStore.refresh();
+        }),
       }),
-    }),
-  );
-
-  void boot();
+    );
+  };
+  // `boot` catches its own errors, so either way the screen gets its name.
+  void boot().then(registerSettingsScreen, registerSettingsScreen);
 
   return () => {
     lifetime.abort();

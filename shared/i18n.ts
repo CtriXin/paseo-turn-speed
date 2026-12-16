@@ -26,12 +26,15 @@ export interface Strings {
 
   // Popover header and speed basis
   decode: string;
-  pillShows: string;
+  rates: string;
   basisLive: string;
   basisDecode: string;
   basisWhole: string;
   liveRow: (seconds: number) => string;
-  wholeTurn: string;
+  /** Appended to the marked rate row's accessibility label. */
+  selectedNote: string;
+  more: string;
+  less: string;
   prefill: string;
   prefillBeta: string;
   cacheLoadBeta: string;
@@ -110,12 +113,14 @@ const EN: Strings = {
   titleCache: (percent) => `cache ${percent}`,
 
   decode: "decode",
-  pillShows: "pill shows",
+  rates: "Rates",
   basisLive: "live",
   basisDecode: "decode",
   basisWhole: "whole",
   liveRow: (seconds) => `live (${seconds}s)`,
-  wholeTurn: "whole turn",
+  selectedNote: " (shown on the pill)",
+  more: "More",
+  less: "Less",
   prefill: "prefill / TTFT",
   prefillBeta: "prefill / TTFT \u03b2",
   cacheLoadBeta: "cache load \u03b2",
@@ -194,12 +199,14 @@ const ZH: Strings = {
   titleCache: (percent) => `缓存命中 ${percent}`,
 
   decode: "解码",
-  pillShows: "显示口径",
+  rates: "速率",
   basisLive: "实时",
   basisDecode: "解码",
   basisWhole: "全程",
   liveRow: (seconds) => `实时（${seconds}s）`,
-  wholeTurn: "全程均速",
+  selectedNote: "（胶囊当前显示）",
+  more: "更多",
+  less: "收起",
   prefill: "首字延迟",
   prefillBeta: "首字延迟 β",
   cacheLoadBeta: "缓存加载 β",

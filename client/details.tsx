@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import { useEffect, useMemo, useReducer, useSyncExternalStore } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import type { PluginButtonContentProps } from "@getpaseo/plugin/client";
 import { useSettings } from "@getpaseo/plugin/client";
 import {
@@ -15,16 +15,13 @@ import {
 import { buildStyles, type PopoverStyles } from "./details-styles";
 import { costRows } from "./cost-rows";
 import { TokenMix, type MixPart } from "./token-mix";
+import { MoreButton, RatePicker, type RateOption } from "./details-controls";
+import { headlineRate, type PillBasis } from "./pill";
 import { prefillReport } from "./meter";
 import type { AgentSpeedStore } from "./store";
 import { EMPTY_TEAM, type TeamView } from "./team";
-import {
-  auditTurn,
-  encodeTrace,
-  exportTrace as buildTraceExport,
-  formatTrace,
-  MAX_TRACE,
-} from "./trace";
+import { auditTurn, encodeTrace, exportTrace as buildTraceExport, formatTrace } from "./trace";
+import { DiagnosticsBlock } from "./details-diagnostics";
 import { preferences, type Preferences } from "../shared/preferences";
 import { stringsFor } from "../shared/i18n";
 import type { SessionTotals } from "../shared/totals";
@@ -93,9 +90,10 @@ export function makeSpeedDetails(
     const styles = useMemo(() => buildStyles(theme, layout.compact), [theme, layout.compact]);
     const prefs = getPrefs();
     const t = stringsFor(prefs.language);
-    // `simple` keeps what a person scans; the counters behind the numbers
-    // (whole-turn rate, thinking, steps, calibration) come back in `full`.
-    const full = prefs.detail === "full";
+    // Folded shows what a person scans — the rates, the cost, the token
+    // mix, and what the turn is doing right now. Everything else waits
+    // behind the More row, which writes this same preference.
+    const expanded = prefs.detail === "full";
     const now = Date.now();
     const state = store.state;
     const summary = store.summary(now);
@@ -112,8 +110,11 @@ export function makeSpeedDetails(
     const cpt = charsPerToken();
     const running = state.phase === "running";
     const live = running ? store.liveTokPerSec(prefs.liveWindowSec, prefs.maxPlausibleTokPerSec) : null;
+    // The headline is the pill's own number: the two change together when a
+    // basis is picked below.
+    const headline = headlineRate(store, prefs, now);
     const basis = settings.status === "ready" ? settings.values.numerator : null;
-    const setBasis = (value: "live" | "decode" | "turn") => {
+    const setBasis = (value: PillBasis) => {
       if (settings.status !== "ready" || settings.values.numerator === value) return;
       void settings
         .save({ ...settings.values, numerator: value }, settings.revision)
@@ -200,14 +201,55 @@ export function makeSpeedDetails(
       }));
     const hasMix = mixParts.length > 0;
     const idle = state.phase === "idle";
+    // Nothing observed yet: the rows behind More would all be empty.
+    const nothingToUnfold = idle && !hasMix && cost.session === null;
 
     const model = store.model ?? store.provider ?? "";
+    const toggleDetail = (): void => {
+      if (settings.status !== "ready") return;
+      void settings
+        .save({ ...settings.values, detail: expanded ? "simple" : "full" }, settings.revision)
+        .then((ok) => {
+          if (ok) onPrefsSaved();
+        });
+    };
+    const headlineLabel =
+      headline.basis === "live" ? t.basisLive : headline.basis === "turn" ? t.basisWhole : t.basisDecode;
+    const rateOptions: RateOption[] = [
+      // The live rate exists only while a turn runs; afterwards the row
+      // would only ever print a dash.
+      ...(running
+        ? [
+            {
+              basis: "live" as const,
+              label: t.liveRow(prefs.liveWindowSec),
+              value: fmtTokPerSec(live, summary.approx),
+              selected: headline.basis === "live",
+              selectedNote: t.selectedNote,
+            },
+          ]
+        : []),
+      {
+        basis: "decode",
+        label: t.basisDecode,
+        value: fmtTokPerSec(summary.tokPerSecDecode, summary.approx),
+        selected: headline.basis === "decode",
+        selectedNote: t.selectedNote,
+      },
+      {
+        basis: "turn",
+        label: t.basisWhole,
+        value: fmtTokPerSec(summary.tokPerSecTurn, summary.approx),
+        selected: headline.basis === "turn",
+        selectedNote: t.selectedNote,
+      },
+    ];
     return (
       <View style={styles.wrap}>
         <View style={styles.header}>
           <Text style={styles.title}>
             {running ? (state.pausedAt !== null ? "\u23f8 " : "\u26a1 ") : ""}
-            {fmtTokPerSec(summary.tokPerSecDecode, summary.approx)} {t.decode}
+            {fmtTokPerSec(headline.rate, summary.approx)} {headlineLabel}
           </Text>
           {model ? (
             <Text style={styles.model} numberOfLines={1} ellipsizeMode="middle">
@@ -216,28 +258,7 @@ export function makeSpeedDetails(
           ) : null}
         </View>
         {basis !== null ? (
-          <View style={styles.basis}>
-            <Text style={styles.label}>{t.pillShows}</Text>
-            <View style={styles.chips}>
-              {(["live", "decode", "whole"] as const).map((label) => {
-                const value = label === "whole" ? "turn" : label;
-                const on = basis === value;
-                const text = label === "live" ? t.basisLive : label === "decode" ? t.basisDecode : t.basisWhole;
-                return (
-                  <Pressable
-                    key={label}
-                    onPress={() => setBasis(value)}
-                    style={on ? styles.chipOn : styles.chip}
-                  >
-                    <Text style={on ? styles.chipTextOn : styles.chipText}>{text}</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
-          </View>
-        ) : null}
-        {running && live !== null ? (
-          <Row styles={styles} label={t.liveRow(prefs.liveWindowSec)} value={fmtTokPerSec(live, summary.approx)} />
+          <RatePicker theme={theme} title={t.rates} options={rateOptions} onSelect={setBasis} />
         ) : null}
         {cost.turnCost !== null ? (
           <Row styles={styles} label={t.thisTurn} value={cost.turnCost} strong />
@@ -256,184 +277,146 @@ export function makeSpeedDetails(
         ) : idle && cost.session === null ? (
           <Hint styles={styles}>{t.noTurnYet}</Hint>
         ) : null}
-        {full && summary.tokPerSecTurn !== null ? (
-          <Row
-            styles={styles}
-            label={t.wholeTurn}
-            value={fmtTokPerSec(summary.tokPerSecTurn, summary.approx)}
-          />
-        ) : null}
-        {summary.prefillMs !== null ? (
-          <Row
-            styles={styles}
-            label={prefs.promptSpeed ? t.prefillBeta : t.prefill}
-            value={prefillValue ?? "\u2014"}
-          />
-        ) : null}
-        {cacheLoad !== null ? (
-          <Row
-            styles={styles}
-            label={t.cacheLoadBeta}
-            value={`${fmtPromptTokPerSec(cacheLoad.cacheLoadTokPerSec, prefs.tokenFormat)} \u00b7 ${fmtTokens(
-              cacheLoad.cachedTokens,
-              prefs.tokenFormat,
-            )} ${t.tok}`}
-          />
-        ) : null}
-        {pooled !== null ? (
-          <Row
-            styles={styles}
-            label={t.promptRateBeta}
-            value={t.overWindows(fmtPromptTokPerSec(pooled.pooledTokPerSec, prefs.tokenFormat), pooled.samples)}
-          />
-        ) : null}
-        {showPrefillHint ? <Hint styles={styles}>{t.prefillHint}</Hint> : null}
-        {prefill?.shapeAssumed ? (
-          // The one assumption the numerator rests on. A turn proves disjoint
-          // counters and can never prove folded ones, so where the cache carried
-          // the prompt this row divides the smaller of two possible numerators.
-          <Hint styles={styles}>{t.shapeHint}</Hint>
-        ) : null}
-        {full && summary.thinkingTokens >= 10 ? (
-          <Row
-            styles={styles}
-            label={t.thinking}
-            value={`${approx(fmtTokens(summary.thinkingTokens, prefs.tokenFormat), true)} ${t.tok} ${t.thinkingNote}`}
-          />
-        ) : null}
-        {full && summary.cacheHitRate !== null ? (
-          <Row
-            styles={styles}
-            label={t.cacheHit}
-            value={`${fmtPercent(summary.cacheHitRate)} \u00b7 ${t.cachedOf(
-              fmtTokens(summary.cachedTokens, prefs.tokenFormat),
-              fmtTokens(summary.promptTokens, prefs.tokenFormat),
-            )}`}
-          />
-        ) : null}
-        {full ? (
-          <Row
-            styles={styles}
-            label={t.steps}
-            value={`${summary.steps}${summary.waitMs > 0 ? ` \u00b7 ${t.gaps} ${fmtDuration(summary.waitMs)}` : ""}`}
-          />
-        ) : null}
-        {summary.toolMs > 0 || summary.tooling ? (
-          <Row
-            styles={styles}
-            label={summary.tooling ? t.inATool : t.toolTime}
-            value={fmtDuration(summary.toolMs)}
-          />
-        ) : null}
+        {/* What the turn is doing right now stays in the folded view: a tool
+            run, a question, or work handed to subagents is why the rate is
+            not moving. */}
+        {summary.tooling ? <Row styles={styles} label={t.inATool} value={fmtDuration(summary.toolMs)} /> : null}
         {summary.waiting ? (
           <Row styles={styles} label={t.waitingForYou} value={fmtDuration(summary.userWaitMs)} />
-        ) : full && summary.userWaitMs > 0 ? (
-          <Row styles={styles} label={t.userWait} value={fmtDuration(summary.userWaitMs)} />
         ) : null}
-        {team.members.length > 0 || summary.delegated || summary.delegatedMs > 0 ? (
+        {summary.delegated ? (
           <Row
             styles={styles}
-            label={summary.delegated ? t.subagents : t.delegated}
-            value={
-              team.running > 0
-                ? `${t.running(team.running)} \u00b7 ${fmtDuration(summary.delegatedMs)}`
-                : fmtDuration(summary.delegatedMs)
-            }
+            label={t.subagents}
+            value={`${t.running(team.running)} \u00b7 ${fmtDuration(summary.delegatedMs)}`}
           />
         ) : null}
-        {team.members.slice(0, 5).map((member) => (
-          <Row
-            key={member.id}
-            styles={styles}
-            label={member.title ?? member.id.slice(0, 8)}
-            value={`${member.running ? fmtTokPerSec(member.liveTokPerSec, member.approx) : "\u2713"} \u00b7 ${approx(
-              fmtTokens(member.estTokens, prefs.tokenFormat),
-              member.approx,
-            )} ${t.tok}`}
-          />
-        ))}
-        {team.running > 0 && (team.liveTokPerSec !== null || team.estTokens > 0) ? (
-          <Row
-            styles={styles}
-            label={t.team}
-            value={`${fmtTokPerSec(team.liveTokPerSec, team.approx)} \u00b7 ${approx(
-              fmtTokens(team.estTokens, prefs.tokenFormat),
-              team.approx,
-            )} ${t.tok}`}
-          />
-        ) : null}
-        {summary.totalMs !== null ? (
-          <Row styles={styles} label={t.turnTime} value={fmtDuration(summary.totalMs)} />
-        ) : null}
-        {state.ctxUsed !== null && state.ctxMax !== null ? (
-          <Row
-            styles={styles}
-            label={t.context}
-            value={`${fmtTokens(state.ctxUsed, prefs.tokenFormat)} / ${fmtTokens(state.ctxMax, prefs.tokenFormat)}`}
-          />
-        ) : null}
-        {full && summary.partial && summary.observedMs !== null && summary.totalMs !== null ? (
-          <Row
-            styles={styles}
-            label={t.observed}
-            value={t.observedOf(fmtDuration(summary.observedMs), fmtDuration(summary.totalMs))}
-          />
-        ) : null}
-        {full ? <Row styles={styles} label={t.calibration} value={t.charsPerToken(cpt.toFixed(1))} /> : null}
-        {summary.partial ? <Hint styles={styles}>{t.partialHint}</Hint> : null}
-        {noUsage ? (
-          <Hint styles={styles} quiet>{store.everSawUsage ? t.noUsageCall : t.noUsageEver}</Hint>
-        ) : null}
-        {audit ? (
-          <View style={{ gap: 3 }}>
-            <Row
-              styles={styles}
-              label={t.usagePayloads}
-              value={`${audit.events} \u00b7 ${audit.stepEvents} windows${
-                audit.seededEvents ? ` \u00b7 ${audit.seededEvents} baseline` : ""
-              }${audit.restartedEvents ? ` \u00b7 ${audit.restartedEvents} reset` : ""}`}
-            />
-            <Row
-              styles={styles}
-              label={t.callsBehindSteps}
-              value={`${audit.calls}${audit.callsOpen ? ` (+${audit.callsOpen} open)` : ""}${
-                audit.aggregatedSteps ? ` \u00b7 ${audit.aggregatedSteps} grouped` : ""
-              }`}
-            />
-            {audit.maxStepPrompt > 0 ? (
+        {expanded ? (
+          <View style={styles.group}>
+            {summary.prefillMs !== null ? (
               <Row
                 styles={styles}
-                label={t.largestStepPrompt}
-                value={`${fmtTokens(audit.maxStepPrompt, prefs.tokenFormat)}${
-                  audit.impossiblePrompt > 0 ? ` \u00b7 ${t.overContext}` : ""
-                }${audit.clampedPromptEvents > 0 ? ` \u00b7 ${t.claimClamped}` : ""}`}
+                label={prefs.promptSpeed ? t.prefillBeta : t.prefill}
+                value={prefillValue ?? "\u2014"}
               />
             ) : null}
-            {summary.unattributedTokens + summary.implausibleTokens > 0 ? (
+            {cacheLoad !== null ? (
               <Row
                 styles={styles}
-                label={t.tokensWithoutWindow}
-                value={`${fmtTokens(summary.unattributedTokens, prefs.tokenFormat)} ${t.unmeasured}${
-                  summary.implausibleTokens > 0
-                    ? ` \u00b7 ${fmtTokens(summary.implausibleTokens, prefs.tokenFormat)} ${t.refused}`
-                    : ""
-                }`}
+                label={t.cacheLoadBeta}
+                value={`${fmtPromptTokPerSec(cacheLoad.cacheLoadTokPerSec, prefs.tokenFormat)} \u00b7 ${fmtTokens(
+                  cacheLoad.cachedTokens,
+                  prefs.tokenFormat,
+                )} ${t.tok}`}
               />
             ) : null}
-            {traceLines ? (
-              <Text style={styles.trace} selectable numberOfLines={10} ellipsizeMode="tail">
-                {traceLines}
-              </Text>
+            {pooled !== null ? (
+              <Row
+                styles={styles}
+                label={t.promptRateBeta}
+                value={t.overWindows(fmtPromptTokPerSec(pooled.pooledTokPerSec, prefs.tokenFormat), pooled.samples)}
+              />
             ) : null}
-            <Pressable onPress={shareTrace}>
-              <Text style={styles.traceHead}>{t.exportTrace(trace.length)}</Text>
-            </Pressable>
-            {audit.notes.map((note) => (
-              <Text key={note} style={styles.hint}>
-                {`\u26a0 ${note}`}
-              </Text>
+            {showPrefillHint ? <Hint styles={styles}>{t.prefillHint}</Hint> : null}
+            {prefill?.shapeAssumed ? (
+              // The one assumption the numerator rests on. A turn proves disjoint
+              // counters and can never prove folded ones, so where the cache carried
+              // the prompt this row divides the smaller of two possible numerators.
+              <Hint styles={styles}>{t.shapeHint}</Hint>
+            ) : null}
+            {summary.thinkingTokens >= 10 ? (
+              <Row
+                styles={styles}
+                label={t.thinking}
+                value={`${approx(fmtTokens(summary.thinkingTokens, prefs.tokenFormat), true)} ${t.tok} ${t.thinkingNote}`}
+              />
+            ) : null}
+            {summary.cacheHitRate !== null ? (
+              <Row
+                styles={styles}
+                label={t.cacheHit}
+                value={`${fmtPercent(summary.cacheHitRate)} \u00b7 ${t.cachedOf(
+                  fmtTokens(summary.cachedTokens, prefs.tokenFormat),
+                  fmtTokens(summary.promptTokens, prefs.tokenFormat),
+                )}`}
+              />
+            ) : null}
+            <Row
+              styles={styles}
+              label={t.steps}
+              value={`${summary.steps}${summary.waitMs > 0 ? ` \u00b7 ${t.gaps} ${fmtDuration(summary.waitMs)}` : ""}`}
+            />
+            {/* Settled waits are history: they sit below the live state, and
+                never repeat a row the folded view is already showing. */}
+            {!summary.tooling && summary.toolMs > 0 ? (
+              <Row styles={styles} label={t.toolTime} value={fmtDuration(summary.toolMs)} />
+            ) : null}
+            {!summary.waiting && summary.userWaitMs > 0 ? (
+              <Row styles={styles} label={t.userWait} value={fmtDuration(summary.userWaitMs)} />
+            ) : null}
+            {!summary.delegated && (team.members.length > 0 || summary.delegatedMs > 0) ? (
+              <Row styles={styles} label={t.delegated} value={fmtDuration(summary.delegatedMs)} />
+            ) : null}
+            {team.members.slice(0, 5).map((member) => (
+              <Row
+                key={member.id}
+                styles={styles}
+                label={member.title ?? member.id.slice(0, 8)}
+                value={`${member.running ? fmtTokPerSec(member.liveTokPerSec, member.approx) : "\u2713"} \u00b7 ${approx(
+                  fmtTokens(member.estTokens, prefs.tokenFormat),
+                  member.approx,
+                )} ${t.tok}`}
+              />
             ))}
+            {team.running > 0 && (team.liveTokPerSec !== null || team.estTokens > 0) ? (
+              <Row
+                styles={styles}
+                label={t.team}
+                value={`${fmtTokPerSec(team.liveTokPerSec, team.approx)} \u00b7 ${approx(
+                  fmtTokens(team.estTokens, prefs.tokenFormat),
+                  team.approx,
+                )} ${t.tok}`}
+              />
+            ) : null}
+            {summary.totalMs !== null ? (
+              <Row styles={styles} label={t.turnTime} value={fmtDuration(summary.totalMs)} />
+            ) : null}
+            {state.ctxUsed !== null && state.ctxMax !== null ? (
+              <Row
+                styles={styles}
+                label={t.context}
+                value={`${fmtTokens(state.ctxUsed, prefs.tokenFormat)} / ${fmtTokens(state.ctxMax, prefs.tokenFormat)}`}
+              />
+            ) : null}
+            {summary.partial && summary.observedMs !== null && summary.totalMs !== null ? (
+              <Row
+                styles={styles}
+                label={t.observed}
+                value={t.observedOf(fmtDuration(summary.observedMs), fmtDuration(summary.totalMs))}
+              />
+            ) : null}
+            <Row styles={styles} label={t.calibration} value={t.charsPerToken(cpt.toFixed(1))} />
+            {summary.partial ? <Hint styles={styles}>{t.partialHint}</Hint> : null}
+            {noUsage ? (
+              <Hint styles={styles} quiet>{store.everSawUsage ? t.noUsageCall : t.noUsageEver}</Hint>
+            ) : null}
           </View>
+        ) : null}
+        {nothingToUnfold ? null : (
+          <MoreButton theme={theme} expanded={expanded} more={t.more} less={t.less} onPress={toggleDetail} />
+        )}
+        {audit ? (
+          <DiagnosticsBlock
+            theme={theme}
+            styles={styles}
+            audit={audit}
+            traceLines={traceLines}
+            payloadCount={trace.length}
+            summary={summary}
+            tokenFormat={prefs.tokenFormat}
+            t={t}
+            onExport={shareTrace}
+          />
         ) : null}
       </View>
     );

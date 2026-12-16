@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createAgentSpeedStore } from "./store";
-import { computePillView, type PillPreferences } from "./pill";
-import { bindPill } from "./pill";
+import { bindPill, computePillView, headlineRate, type PillPreferences } from "./pill";
 import { stringsFor } from "../shared/i18n";
 import { settingsStringsFor } from "../shared/settings-strings";
 
@@ -111,3 +110,36 @@ test("binding a pill with the zh preferences keeps the zh wording through update
   assert.ok(labels.length > 0);
   for (const label of labels) assert.doesNotMatch(label, /· tool|· waiting|cached/);
 });
+
+test("the pill's basis is live only while the turn runs, and falls back to decode", () => {
+  const { store, now, advance } = runningStore();
+  // A second text delta a second on gives the live window two samples.
+  advance(1000);
+  store.dispatch({ t: "text", at: now(), key: "m1", text: "x".repeat(800) });
+  const live = headlineRate(store, prefs(), now());
+  assert.equal(live.basis, "live");
+  assert.ok(live.rate !== null && live.rate > 0, `live rate ${live.rate}`);
+  assert.equal(headlineRate(store, prefs({ numerator: "decode" }), now()).basis, "decode");
+  const turn = headlineRate(store, prefs({ numerator: "turn" }), now());
+  assert.ok(turn.rate !== null, "a running turn has a whole-turn rate");
+  assert.equal(turn.basis, "turn");
+  // After the turn the live preference shows the decode number, and says so.
+  advance(1000);
+  store.dispatch({ t: "turn_ended", at: now(), kind: "completed", turnId: "t1" });
+  const after = headlineRate(store, prefs(), now());
+  assert.equal(after.basis, "decode");
+  const decode = headlineRate(store, prefs({ numerator: "decode" }), now());
+  assert.deepEqual(after, decode);
+});
+
+test("a whole-turn basis with no whole-turn rate reads as decode, whatever was picked", () => {
+  const { store, now, advance } = runningStore();
+  advance(1000);
+  // A turn discovered mid-flight claims no whole-turn rate.
+  store.dispatch({ t: "turn_ended", at: now(), kind: "canceled", turnId: "t1" });
+  const picked = headlineRate(store, prefs({ numerator: "turn" }), now());
+  if (store.summary(now()).tokPerSecTurn === null) {
+    assert.equal(picked.basis, "decode");
+  }
+});
+
