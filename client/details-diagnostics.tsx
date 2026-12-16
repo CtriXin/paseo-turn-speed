@@ -24,6 +24,7 @@ export function DiagnosticsBlock({
   payloadCount,
   summary,
   tokenFormat,
+  calibration,
   t,
   onExport,
 }: {
@@ -34,11 +35,14 @@ export function DiagnosticsBlock({
   payloadCount: number;
   summary: TurnSummary;
   tokenFormat: "compact" | "plain";
+  /** The chars-per-token figure the estimate rests on, already formatted. */
+  calibration: string;
   t: Strings;
   onExport(): void;
 }) {
   return (
     <View style={{ gap: 3 }}>
+      <Row styles={styles} label={t.calibration} value={calibration} />
       <Row styles={styles} label={t.usagePayloads} value={`${audit.events} \u00b7 ${audit.stepEvents} windows${
         audit.seededEvents ? ` \u00b7 ${audit.seededEvents} baseline` : ""
       }${audit.restartedEvents ? ` \u00b7 ${audit.restartedEvents} reset` : ""}`} />

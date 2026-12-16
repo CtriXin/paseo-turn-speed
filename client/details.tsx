@@ -1,6 +1,6 @@
 import type { ComponentType } from "react";
 import { useEffect, useMemo, useReducer, useSyncExternalStore } from "react";
-import { Text, View } from "react-native";
+import { ScrollView, Text, useWindowDimensions, View } from "react-native";
 import type { PluginButtonContentProps } from "@getpaseo/plugin/client";
 import { useSettings } from "@getpaseo/plugin/client";
 import {
@@ -205,6 +205,15 @@ export function makeSpeedDetails(
     const nothingToUnfold = idle && !hasMix && cost.session === null;
 
     const model = store.model ?? store.provider ?? "";
+    // Paseo caps the popover at 60% of the viewport (max-h-[60svh]) and cuts
+    // off whatever does not fit. The header and the inset come out of that,
+    // and the body scrolls inside the rest instead of losing its last rows —
+    // which, unfolded, included the only row that folds it back.
+    const { height: viewportHeight } = useWindowDimensions();
+    // 88 is the header, the inset and the host's own chrome; 38 more when
+    // unfolded, for the pinned toggle under the header.
+    const pinnedToggle = expanded ? 38 : 0;
+    const bodyMaxHeight = Math.max(160, Math.round(viewportHeight * 0.6) - 88 - pinnedToggle);
     const toggleDetail = (): void => {
       if (settings.status !== "ready") return;
       void settings
@@ -257,6 +266,12 @@ export function makeSpeedDetails(
             </Text>
           ) : null}
         </View>
+        {/* Unfolded, the way back is pinned here: whatever the window height,
+            it is on screen without scrolling the list it opened. */}
+        {expanded ? (
+          <MoreButton theme={theme} expanded less={t.less} more={t.more} onPress={toggleDetail} />
+        ) : null}
+        <ScrollView style={{ maxHeight: bodyMaxHeight }} contentContainerStyle={{ gap: styles.wrap.gap }}>
         {basis !== null ? (
           <RatePicker theme={theme} title={t.rates} options={rateOptions} onSelect={setBasis} />
         ) : null}
@@ -291,6 +306,9 @@ export function makeSpeedDetails(
             value={`${t.running(team.running)} \u00b7 ${fmtDuration(summary.delegatedMs)}`}
           />
         ) : null}
+        {expanded ? null : nothingToUnfold ? null : (
+          <MoreButton theme={theme} expanded={expanded} more={t.more} less={t.less} onPress={toggleDetail} />
+        )}
         {expanded ? (
           <View style={styles.group}>
             {summary.prefillMs !== null ? (
@@ -395,16 +413,16 @@ export function makeSpeedDetails(
                 value={t.observedOf(fmtDuration(summary.observedMs), fmtDuration(summary.totalMs))}
               />
             ) : null}
-            <Row styles={styles} label={t.calibration} value={t.charsPerToken(cpt.toFixed(1))} />
             {summary.partial ? <Hint styles={styles}>{t.partialHint}</Hint> : null}
             {noUsage ? (
               <Hint styles={styles} quiet>{store.everSawUsage ? t.noUsageCall : t.noUsageEver}</Hint>
             ) : null}
           </View>
         ) : null}
-        {nothingToUnfold ? null : (
-          <MoreButton theme={theme} expanded={expanded} more={t.more} less={t.less} onPress={toggleDetail} />
-        )}
+        {expanded ? (
+          <MoreButton theme={theme} expanded less={t.less} more={t.more} onPress={toggleDetail} />
+        ) : null}
+        </ScrollView>
         {audit ? (
           <DiagnosticsBlock
             theme={theme}
@@ -414,6 +432,7 @@ export function makeSpeedDetails(
             payloadCount={trace.length}
             summary={summary}
             tokenFormat={prefs.tokenFormat}
+            calibration={t.charsPerToken(cpt.toFixed(1))}
             t={t}
             onExport={shareTrace}
           />
