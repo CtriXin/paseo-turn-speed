@@ -16,57 +16,7 @@ import { pricing, pricingCatalogRpc, type PricingDoc, type PricingSnapshot } fro
 import { meterState, preferences, type Preferences } from "../shared/preferences";
 import type { Rate } from "../shared/pricing";
 import { settingsStringsFor } from "../shared/settings-strings";
-
-/** The three prices of one rate, as typed: blank means zero. */
-type RateText = Record<keyof Rate, string>;
-
-function rateText(rate: Rate | null): RateText {
-  return {
-    input: rate ? String(rate.input) : "",
-    cached: rate ? String(rate.cached) : "",
-    output: rate ? String(rate.output) : "",
-  };
-}
-
-/** A typed rate: a blank field is zero, a rate of all zeros is a free
- * model typed on purpose, and anything that is not a number of 0 or more
- * makes the whole rate invalid rather than silently reading as zero. */
-function parseRate(text: RateText): Rate | null {
-  const parse = (raw: string): number => {
-    const trimmed = raw.trim();
-    if (trimmed === "") return 0;
-    const value = Number.parseFloat(trimmed.replace(",", "."));
-    return Number.isFinite(value) && value >= 0 ? value : Number.NaN;
-  };
-  const rate = { input: parse(text.input), cached: parse(text.cached), output: parse(text.output) };
-  return Number.isNaN(rate.input) || Number.isNaN(rate.cached) || Number.isNaN(rate.output) ? null : rate;
-}
-
-function RateFields({
-  c,
-  value,
-  onChange,
-}: {
-  c: ReturnType<typeof settingsStringsFor>;
-  value: RateText;
-  onChange(next: RateText): void;
-}) {
-  const field = (key: keyof Rate, label: string) => (
-    <SettingsInput
-      label={label}
-      initialValue={value[key]}
-      placeholder="0"
-      onChangeText={(text) => onChange({ ...value, [key]: text })}
-    />
-  );
-  return (
-    <>
-      {field("input", c.rateInput)}
-      {field("cached", c.rateCached)}
-      {field("output", c.rateOutput)}
-    </>
-  );
-}
+import { RateFields, parseRate, rateText, type RateText } from "./settings-rates";
 
 export function makeSettingsScreen(onSaved: () => void): ComponentType<PluginSurfaceProps> {
   return function SpeedSettings({ theme, layout }: PluginSurfaceProps) {
@@ -360,7 +310,7 @@ export function makeSettingsScreen(onSaved: () => void): ComponentType<PluginSur
               </Text>
             </SettingsRow>
             <SettingsRow label={c.defaultRate} hint={c.defaultRateHint} />
-            <RateFields c={c} value={defaultText} onChange={setDefaultDraft} />
+            <RateFields labels={c} value={defaultText} onChange={setDefaultDraft} />
             <SettingsAction label={c.apply} actionLabel={c.saveRate} onPress={applyDefaultRate} />
             {pricingValues.defaultRate !== null ? (
               <SettingsAction
@@ -382,7 +332,7 @@ export function makeSettingsScreen(onSaved: () => void): ComponentType<PluginSur
               initialValue={overrideModel}
               onChangeText={setOverrideModel}
             />
-            <RateFields c={c} value={overrideDraft} onChange={setOverrideDraft} />
+            <RateFields labels={c} value={overrideDraft} onChange={setOverrideDraft} />
             <SettingsAction
               label={c.apply}
               actionLabel={c.addOverride}
@@ -424,22 +374,27 @@ export function makeSettingsScreen(onSaved: () => void): ComponentType<PluginSur
             />
           </SettingsCard>
         </SettingsSection>
-        <SettingsSection title={c.sectionCalibration} info={c.calibrationInfo}>
-          <SettingsCard>
-            {calibration.length === 0 ? (
-              <Text style={muted}>{c.noMeasurements}</Text>
-            ) : (
-              calibration.map(([model, cpt]) => (
-                <View key={model} style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
-                  <Text style={muted} numberOfLines={1}>
-                    {model}
-                  </Text>
-                  <Text style={label}>{c.charsPerTok(cpt.toFixed(2))}</Text>
-                </View>
-              ))
-            )}
-          </SettingsCard>
-        </SettingsSection>
+        {/* The learned ratios are what the estimates rest on: worth reading
+            while checking a number, noise the rest of the time. They sit with
+            the diagnostics, as the popover's calibration row does. */}
+        {values.diagnostics ? (
+          <SettingsSection title={c.sectionCalibration} info={c.calibrationInfo}>
+            <SettingsCard>
+              {calibration.length === 0 ? (
+                <Text style={muted}>{c.noMeasurements}</Text>
+              ) : (
+                calibration.map(([model, cpt]) => (
+                  <View key={model} style={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}>
+                    <Text style={muted} numberOfLines={1}>
+                      {model}
+                    </Text>
+                    <Text style={label}>{c.charsPerTok(cpt.toFixed(2))}</Text>
+                  </View>
+                ))
+              )}
+            </SettingsCard>
+          </SettingsSection>
+        ) : null}
       </View>
     );
   };
