@@ -1,3 +1,5 @@
 node_modules/
 .tmp-test/
 *.tsbuildinfo
+scripts/preview/.deps/
+scripts/preview/dist/

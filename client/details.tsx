@@ -1,5 +1,5 @@
 import type { ComponentType } from "react";
-import { useEffect, useMemo, useReducer, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { ScrollView, Text, useWindowDimensions, View } from "react-native";
 import type { PluginButtonContentProps } from "@getpaseo/plugin/client";
 import { useRpc, useSettings } from "@getpaseo/plugin/client";
@@ -76,14 +76,22 @@ export function makeSpeedDetails(
     // drawn now, written behind it, and handed over once the copy is current.
     const [picked, setPicked] = useState<Preferences | null>(null);
     const prefs = picked ?? getPrefs();
+    const commits = useRef(0);
     const commit = (next: Preferences): void => {
+      const commitId = (commits.current += 1);
       setPicked(next);
       void savePreferences({ read: readPrefs, write: writePrefs }, next)
         // Whichever way the write went, the copy behind is the truth once
         // this resolves: the new value, or the old one to fall back to.
         .then(() => onPrefsSaved())
         .catch(() => undefined)
-        .finally(() => setPicked(null));
+        .finally(() => {
+          // Only the latest tap hands over. Two taps close together cross on
+          // the wire: the first one's refetch can land before the second one's
+          // write, and handing over then pulled the view back to a copy that
+          // predates the second tap — the popover blinked.
+          if (commitId === commits.current) setPicked(null);
+        });
     };
     const t = stringsFor(prefs.language);
     // Folded shows what a person scans — the rates, the cost, the token

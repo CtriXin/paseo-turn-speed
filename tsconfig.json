@@ -20,5 +20,10 @@
   "include": [
     "**/*.ts",
     "**/*.tsx"
+  ],
+  "exclude": [
+    "scripts/preview",
+    "node_modules",
+    ".tmp-test"
   ]
 }
