@@ -3,14 +3,15 @@
  *
  *   ego-browser nodejs < scripts/preview/tap-test.js
  *
- * With the preview page served at http://127.0.0.1:8765 (see build.mjs). It
+ * With the preview page served at http://127.0.0.1:8765 (see build.mjs), or
+ * at TURN_SPEED_PREVIEW_URL when check.mjs starts it on another port. It
  * taps each control once and reads the popover straight after the tap, before
  * the mock's save round trip has had time to land — the moment at which a
  * control that waits for the save still shows the old value. Exit code 1 when
  * any check fails.
  */
 
-const BASE = "http://127.0.0.1:8765/index.html?solo=1";
+const BASE = process.env.TURN_SPEED_PREVIEW_URL ?? "http://127.0.0.1:8765/index.html?solo=1";
 const NAME = "turn-speed tap test";
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

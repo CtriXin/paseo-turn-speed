@@ -108,16 +108,20 @@ height cap, and taps: yes. The host's own padding, font and chrome: no — only 
 screenshot from the owner can. The host's settings screen is not previewed at
 all; its rows are the host's components.
 
-5.3 **Tap test**, with the page served:
+5.3 **Tap test**, as one command:
 
 ```bash
-ego-browser nodejs < scripts/preview/tap-test.js
+node scripts/preview/check.mjs
 ```
 
-It taps each control once and reads the page before the mock's save round trip
-lands, then checks two crossing taps hold without the view blinking back. Exit
-code 1 on a failure. Run it after any change to `details.tsx`,
-`details-controls.tsx` or `prefs-save.ts`.
+It builds the preview, serves it on a free port, taps each control once and
+reads the page before the mock's save round trip lands, checks that two
+crossing taps hold without the view blinking back, and stops the server — also
+when a check fails. Exit code 1 on a failure; nothing is left listening. Run it
+after any change to `details.tsx`, `details-controls.tsx` or `prefs-save.ts`.
+
+Serving the page yourself for §5.1? Stop that server when done: nothing
+reaps it for you.
 
 ## 6. Change, release, follow upstream
 

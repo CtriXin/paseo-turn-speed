@@ -38,7 +38,15 @@ right after each tap.
 
 ## Tap test
 
-With the page served:
+```bash
+node scripts/preview/check.mjs
+```
+
+does the whole round: build, serve the page on a free port, run the tap test
+through ego-browser, and stop the server — also when the test fails. It is
+the one to run from an agent: nothing is left listening afterwards.
+
+The steps on their own, with the page served:
 
 ```bash
 ego-browser nodejs < scripts/preview/tap-test.js
